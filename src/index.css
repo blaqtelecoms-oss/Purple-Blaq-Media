@@ -1420,3 +1420,17 @@ footer.pb-footer .pb-bar {
   .crm-k4 { grid-template-columns: 1fr; }
   .crm-dr { width: 100%; }
 }
+/* AI assistant */
+.crm-assistant { display: flex; flex-direction: column; gap: 14px; }
+.crm-chat { display: flex; flex-direction: column; gap: 14px; max-height: 58vh; min-height: 320px; overflow-y: auto; padding-right: 6px; }
+.crm-chat-empty p { color: var(--mut); font-size: 13px; margin: 0 0 10px; }
+.crm-msg { display: flex; flex-direction: column; gap: 8px; max-width: 80%; }
+.crm-msg--me { align-self: flex-end; align-items: flex-end; }
+.crm-msg--bot { align-self: flex-start; }
+.crm-msg-b { padding: 12px 16px; border-radius: 16px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.crm-msg--bot .crm-msg-b { background: var(--bg); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.crm-msg--me .crm-msg-b { background: var(--p); color: #fff; border-bottom-right-radius: 4px; }
+.crm-msg-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.crm-chat-form { display: flex; gap: 10px; align-items: flex-end; border-top: 1px solid var(--line); padding-top: 14px; }
+.crm-chat-form textarea { flex: 1; resize: vertical; min-height: 58px; }
+@media (max-width: 860px) { .crm-msg { max-width: 92%; } }

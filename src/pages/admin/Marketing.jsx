@@ -12,11 +12,10 @@ import MarketingAssets from "@/components/marketing/MarketingAssets";
 import MarketingEmail from "@/components/marketing/MarketingEmail";
 import MarketingTasks from "@/components/marketing/MarketingTasks";
 import MarketingTools from "@/components/marketing/MarketingTools";
-import MarketingIntegrations from "@/components/marketing/MarketingIntegrations";
 
 const TABS = [
   "Overview", "Leads", "Campaigns", "Calendar", "Social",
-  "Assets", "Email", "Tasks", "Tools", "Integrations",
+  "Assets", "Email", "Tasks", "Tools",
 ];
 
 export default function Marketing() {
@@ -86,9 +85,14 @@ export default function Marketing() {
           <h1>MARKETING <em>HUB</em></h1>
           <div className="crm-sub">Leads, campaigns and content in one place, linked to Clients and Finance.</div>
         </div>
-        <button className="crm-b crm-b--g" onClick={exportReport} disabled={!data}>
-          Export monthly report
-        </button>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="crm-b crm-b--g" onClick={() => navigate("/admin/integrations")}>
+            Integrations
+          </button>
+          <button className="crm-b crm-b--g" onClick={exportReport} disabled={!data}>
+            Export monthly report
+          </button>
+        </div>
       </div>
 
       {error && <p role="alert" className="crm-field-err">{error}</p>}
@@ -118,7 +122,6 @@ export default function Marketing() {
           {tab === "Email" && <MarketingEmail data={data} reload={reload} />}
           {tab === "Tasks" && <MarketingTasks data={data} reload={reload} />}
           {tab === "Tools" && <MarketingTools data={data} reload={reload} />}
-          {tab === "Integrations" && <MarketingIntegrations data={data} reload={reload} />}
         </>
       )}
     </>
