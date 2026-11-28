@@ -6,6 +6,8 @@ export const ROUTE_ACCESS = {
   clients: ["Admin", "Finance", "Development", "Marketing"],
   projects: ["Admin", "Finance", "Development", "Marketing"],
   marketing: ["Admin", "Marketing"],
+  integrations: ["Admin", "Marketing"],
+  assistant: ["Admin", "Development", "Marketing"],
   team: ["Admin"],
   finance: ["Admin", "Finance"],
   support: ["Admin", "Support"],

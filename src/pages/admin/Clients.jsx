@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { createRecord, deleteRecord, listRecords } from "@/api/data";
+import { createRecord, deleteRecord, listRecords, updateRecord } from "@/api/data";
 import { useCrm } from "@/lib/CrmContext";
 import { initials, canAccess, canEditClients } from "@/lib/crmConstants";
 import CrmPageHeader from "@/components/crm/CrmPageHeader";
@@ -15,6 +15,7 @@ export default function Clients() {
   const [clients, setClients] = useState(null);
   const [projects, setProjects] = useState([]);
   const [showAdd, setShowAdd] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [deleteId, setDeleteId] = useState(null);
   const [form, setForm] = useState({ company_name: "", logo: "", description: "", contact_person: "", email: "", phone: "" });
   const [errors, setErrors] = useState({});
@@ -70,6 +71,33 @@ export default function Clients() {
     }
   };
 
+  const startEdit = (client) => {
+    setForm({
+      company_name: client.company_name || "",
+      logo: client.logo || "",
+      description: client.description || "",
+      contact_person: client.contact_person || "",
+      email: client.email || "",
+      phone: client.phone || "",
+    });
+    setErrors({});
+    setEditing(client);
+  };
+
+  const handleUpdate = async () => {
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      await updateRecord("clients", editing.id, form);
+      setEditing(null);
+      await load();
+    } catch (err) {
+      setErrors((e) => ({ ...e, submit: err.message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDelete = async () => {
     try {
       await deleteRecord("clients", deleteId);
@@ -89,7 +117,7 @@ export default function Clients() {
         em="clients"
         action={canEdit}
         actionLabel="+ Add client"
-        onAction={() => setShowAdd(true)}
+        onAction={() => { setErrors({}); setShowAdd(true); }}
       />
       {loadError && <p role="alert" className="crm-field-err">{loadError}</p>}
       {clients.length === 0 ? (
@@ -123,9 +151,10 @@ export default function Clients() {
               <div className="crm-row crm-sp" style={{ marginTop: 14 }}>
                 <span className="crm-pill">Client</span>
                 {canEdit && (
-                  <button className="crm-b crm-b--d" onClick={() => setDeleteId(c.id)}>
-                    Delete
-                  </button>
+                  <div className="crm-row" style={{ gap: 8 }}>
+                    <button className="crm-b crm-b--g" onClick={() => startEdit(c)}>Edit</button>
+                    <button className="crm-b crm-b--d" onClick={() => setDeleteId(c.id)}>Delete</button>
+                  </div>
                 )}
               </div>
             </div>
@@ -135,22 +164,14 @@ export default function Clients() {
 
       {showAdd && (
         <Modal title="Add client" onClose={() => setShowAdd(false)} onSave={handleSave} saving={saving}>
-          <ModalField label="Company name" required error={errors.company_name}>
-            <input className={inputClass} value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} />
-          </ModalField>
-          <FileUpload label="Logo" accept="image/*" value={form.logo} onChange={(v) => setForm({ ...form, logo: v })} bucketName="company-logos" />
-          <ModalField label="Description">
-            <textarea className={inputClass} rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </ModalField>
-          <ModalField label="Contact person">
-            <input className={inputClass} value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} />
-          </ModalField>
-          <ModalField label="Email" error={errors.email}>
-            <input className={inputClass} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </ModalField>
-          <ModalField label="Phone">
-            <input className={inputClass} type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          </ModalField>
+          <ClientFields form={form} setForm={setForm} errors={errors} />
+          {errors.submit && <span className="crm-field-err">{errors.submit}</span>}
+        </Modal>
+      )}
+
+      {editing && (
+        <Modal title="Edit client" onClose={() => setEditing(null)} onSave={handleUpdate} saving={saving}>
+          <ClientFields form={form} setForm={setForm} errors={errors} />
           {errors.submit && <span className="crm-field-err">{errors.submit}</span>}
         </Modal>
       )}
@@ -162,6 +183,29 @@ export default function Clients() {
           onCancel={() => setDeleteId(null)}
         />
       )}
+    </>
+  );
+}
+
+function ClientFields({ form, setForm, errors }) {
+  return (
+    <>
+      <ModalField label="Company name" required error={errors.company_name}>
+        <input className={inputClass} value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} />
+      </ModalField>
+      <FileUpload label="Logo" accept="image/*" value={form.logo} onChange={(v) => setForm({ ...form, logo: v })} bucketName="company-logos" />
+      <ModalField label="Description">
+        <textarea className={inputClass} rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+      </ModalField>
+      <ModalField label="Contact person">
+        <input className={inputClass} value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} />
+      </ModalField>
+      <ModalField label="Email" error={errors.email}>
+        <input className={inputClass} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+      </ModalField>
+      <ModalField label="Phone">
+        <input className={inputClass} type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+      </ModalField>
     </>
   );
 }

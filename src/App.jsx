@@ -22,6 +22,9 @@ import CrmTeam from '@/pages/admin/Team';
 import CrmFinance from '@/pages/admin/Finance';
 import CrmSupport from '@/pages/admin/Support';
 import CrmMarketing from '@/pages/admin/Marketing';
+import CrmIntegrations from '@/pages/admin/Integrations';
+import CrmIntegrationsCallback from '@/pages/admin/IntegrationsCallback';
+import CrmAssistant from '@/pages/admin/Assistant';
 import MarketingAnalytics from '@/components/marketing/MarketingAnalytics';
 import NotFound from '@/pages/NotFound';
 import Login from '@/pages/Login';
@@ -77,6 +80,9 @@ const AuthenticatedApp = () => {
           <Route path="/admin/projects" element={<CrmProjects />} />
           <Route path="/admin/projects/:id" element={<CrmProjectDetail />} />
           <Route path="/admin/marketing" element={<CrmMarketing />} />
+          <Route path="/admin/integrations" element={<CrmIntegrations />} />
+          <Route path="/admin/integrations/callback" element={<CrmIntegrationsCallback />} />
+          <Route path="/admin/assistant" element={<CrmAssistant />} />
           <Route path="/admin/marketing/analytics" element={<MarketingAnalytics />} />
           <Route path="/admin/team" element={<CrmTeam />} />
           <Route path="/admin/finance" element={<CrmFinance />} />

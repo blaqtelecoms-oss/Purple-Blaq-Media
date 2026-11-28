@@ -54,7 +54,7 @@ Deno.serve(async (request: Request) => {
       );
     }
 
-    const tabUrl = `${redirectOrigin}/admin/marketing?tab=integrations`;
+    const tabUrl = `${redirectOrigin}/admin/integrations`;
 
     if (error || !code || !state) {
       return Response.redirect(`${tabUrl}&google=error`, 302);
