@@ -48,6 +48,23 @@ export const projectToForm = (project) => ({
   app_url: project.app_url || "",
 });
 
+// Maps an assistant project draft onto the same form the projects page uses.
+export const projectDraftToForm = (draft = {}, clientId = "") => ({
+  ...emptyProjectForm(),
+  name: draft.name || "",
+  type: draft.type || "Website",
+  description: draft.description || "",
+  goals: draft.goals || "",
+  tasks: Array.isArray(draft.tasks) ? draft.tasks.join("\n") : "",
+  budget: draft.budget ?? 0,
+  client_id: clientId,
+  platform: draft.platform || "",
+  backend: draft.backend || "",
+  deployment: draft.deployment || "",
+  workspace_name: draft.workspace_name || "",
+  app_url: draft.app_url || "",
+});
+
 export const formToTasks = (tasksText, existing = []) =>
   (tasksText || "")
     .split("\n")

@@ -3,6 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { useCrm } from "@/lib/CrmContext";
 import { canAccess } from "@/lib/crmConstants";
 import { supabase } from "@/utils/supabase";
+import { createRecord, listRecords } from "@/api/data";
+import Modal from "@/components/crm/Modal";
+import ProjectFormFields, {
+  projectDraftToForm,
+  projectPayload,
+  validateProjectForm,
+} from "@/components/crm/ProjectForm";
 
 const SUGGESTIONS = [
   "How many projects do we have?",
@@ -18,6 +25,10 @@ export default function Assistant() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [clients, setClients] = useState([]);
+  const [draft, setDraft] = useState(null);
+  const [draftErrors, setDraftErrors] = useState({});
+  const [saving, setSaving] = useState(false);
   const logRef = useRef(null);
 
   useEffect(() => {
@@ -29,6 +40,42 @@ export default function Assistant() {
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [messages, busy]);
+
+  useEffect(() => {
+    if (!member) return;
+    listRecords("clients").then(setClients).catch(() => setClients([]));
+  }, [member]);
+
+  // The assistant opens the same project form as the projects page instead of
+  // saving straight away, so the user reviews the details first.
+  const openDraft = (raw) => {
+    const clientName = (raw.client || "").trim().toLowerCase();
+    const client = clients.find((c) => (c.company_name || "").trim().toLowerCase() === clientName);
+    setDraft({
+      kind: raw.kind === "internal" ? "internal" : "client",
+      form: projectDraftToForm(raw, client?.id || ""),
+    });
+    setDraftErrors({});
+  };
+
+  const saveDraft = async () => {
+    const er = validateProjectForm(draft.form, draft.kind);
+    setDraftErrors(er);
+    if (Object.keys(er).length) return;
+    setSaving(true);
+    try {
+      const created = await createRecord("projects", {
+        ...projectPayload(draft.form, draft.kind),
+        spent: 0,
+      });
+      setDraft(null);
+      setMessages((m) => [...m, { role: "assistant", content: `Saved project "${created.name}".`, actions: [] }]);
+    } catch (err) {
+      setDraftErrors({ submit: err.message || "Could not save the project." });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const send = async (value) => {
     const content = (value ?? input).trim();
@@ -53,6 +100,7 @@ export default function Assistant() {
         ...next,
         { role: "assistant", content: result.reply || "Done.", actions: result.actions || [] },
       ]);
+      if (result.projectDraft) openDraft(result.projectDraft);
     } catch (err) {
       setError(err.message || "Could not reach the assistant.");
     } finally {
@@ -137,6 +185,24 @@ export default function Assistant() {
           </button>
         </form>
       </div>
+
+      {draft && (
+        <Modal
+          title={draft.kind === "client" ? "Client project" : "Internal project"}
+          onClose={() => setDraft(null)}
+          onSave={saveDraft}
+          saving={saving}
+        >
+          <ProjectFormFields
+            form={draft.form}
+            setForm={(form) => setDraft((d) => ({ ...d, form }))}
+            errors={draftErrors}
+            kind={draft.kind}
+            clients={clients}
+          />
+          {draftErrors.submit && <span className="crm-field-err">{draftErrors.submit}</span>}
+        </Modal>
+      )}
     </>
   );
 }
