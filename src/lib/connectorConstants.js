@@ -17,7 +17,7 @@ export const CONNECTOR_PRESETS = [
   {
     key: "base44",
     label: "Base44",
-    description: "Your Base44 apps, reached over the Base44 MCP server.",
+    description: "Your Base44 apps, reached with a Base44 personal access token.",
     docsUrl: "https://docs.base44.com/Workspaces/Personal-access-tokens",
     defaultServerUrl: "https://app.base44.com/mcp",
     defaultAuthType: "bearer",
