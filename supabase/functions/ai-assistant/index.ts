@@ -1,5 +1,6 @@
 import { authorizeCrmRequest, createServiceClient } from "../_shared/auth.ts";
 import { jsonResponse, optionsResponse } from "../_shared/cors.ts";
+import { loadConnectorRuntime, runConnectorTool } from "../_shared/connections.ts";
 
 /**
  * CRM AI assistant.
@@ -13,7 +14,7 @@ import { jsonResponse, optionsResponse } from "../_shared/cors.ts";
  */
 
 const MODEL = "@cf/openai/gpt-oss-120b";
-const MAX_STEPS = 6;
+const MAX_STEPS = 8;
 const ALLOWED_ROLES = ["Admin", "Development", "Marketing"];
 
 const SYSTEM_PROMPT = `You are the Purple Blaq Media CRM assistant. You help the team run the agency CRM: clients, projects, marketing and integrations.
@@ -23,7 +24,12 @@ Rules:
 - To change data, call the matching tool, then report exactly what changed.
 - To add a project, call propose_project so the new-project form opens pre-filled for the user to review and save. Only call create_project when the user explicitly asks to save it directly, or says the details come from another system (for example Supabase or Base44).
 - Only delete a project when the user explicitly asks to delete that project. Match the project by name or id from a tool result first.
-- Money is South African rand (R). Keep answers short and concrete. Use plain text, no markdown tables.`;
+- Money is South African rand (R). Keep answers short and concrete. Use plain text, no markdown tables.
+
+Live systems are wired in through the admin connections:
+- supabase_* tools act on the connected Supabase project. list_tables shows the schema, execute_sql runs any SQL for reads and writes, apply_migration changes the schema.
+- base44_* tools act on the connected Base44 workspace: base44_list_apps, base44_list_entities, base44_records (list, create, update, delete) and base44_api for any other endpoint.
+- Both change real data. Read first to confirm the app, table, entity or record id, then make only the change the user asked for. Never delete or overwrite data the user did not name, and say which system you changed.`;
 
 const PROJECT_TOOL_PROPERTIES = {
   name: { type: "string", description: "Project name." },
@@ -379,6 +385,10 @@ Deno.serve(async (request: Request) => {
   }
 
   const db = createServiceClient();
+  // The Supabase and Base44 tools come from the connections saved on the admin
+  // integrations page, so the assistant works on whatever those point at.
+  const runtime = await loadConnectorRuntime(db);
+  const tools = [...TOOLS, ...runtime.tools];
   const messages: Record<string, unknown>[] = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
   const actions: { tool: string; ok: boolean; summary: string }[] = [];
   let projectDraft: Record<string, unknown> | null = null;
@@ -392,7 +402,7 @@ Deno.serve(async (request: Request) => {
         body: JSON.stringify({
           model: MODEL,
           messages,
-          tools: TOOLS,
+          tools,
           tool_choice: "auto",
           max_tokens: 1024,
           temperature: 0.2,
@@ -433,14 +443,15 @@ Deno.serve(async (request: Request) => {
       } catch {
         args = {};
       }
-      const result = await runTool(db, name, args || {});
-      actions.push({ tool: name, ok: result.ok, summary: result.summary || result.error || "" });
-      const draft = (result as { draft?: Record<string, unknown> }).draft;
-      if (name === "propose_project" && result.ok && draft) projectDraft = draft;
+      const connectorResult = await runConnectorTool(runtime, name, args || {});
+      const result: any = connectorResult || await runTool(db, name, args || {});
+      actions.push({ tool: name, ok: Boolean(result.ok), summary: result.summary || result.error || "" });
+      if (name === "propose_project" && result.ok && result.draft) projectDraft = result.draft;
+      const answer = JSON.stringify(result);
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        content: JSON.stringify(result),
+        content: answer.length > 12_000 ? `${answer.slice(0, 12_000)}…` : answer,
       });
     }
   }

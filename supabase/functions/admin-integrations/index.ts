@@ -1,6 +1,6 @@
 import { authorizeCrmRequest, createServiceClient } from "../_shared/auth.ts";
 import { jsonResponse, optionsResponse } from "../_shared/cors.ts";
-import { probeMcp } from "../_shared/mcp.ts";
+import { probeMcp, readableDetail, type McpProbe } from "../_shared/mcp.ts";
 import {
   authorizeUrl,
   checkAuthorizationRequest,
@@ -67,7 +67,7 @@ function shapeConnector(key: ConnectorKey, row: any) {
     auth_type: (row?.auth_type as "oauth" | "bearer" | "none") || DEFAULT_AUTH[key],
     configured: Boolean(row),
     status: row?.status || "disconnected",
-    status_detail: row?.status_detail || "",
+    status_detail: readableDetail(row?.status_detail || ""),
     server_info: row?.server_info || {},
     tool_names: row?.tool_names || [],
     last_checked_at: row?.last_checked_at || null,
@@ -149,14 +149,65 @@ async function ensureAccessToken(db: any, row: any): Promise<string | null> {
   }
 }
 
+/**
+ * Base44's MCP server only accepts OAuth sign-in, so a personal access token is
+ * checked against the Base44 API instead: it lists the apps the token can reach.
+ */
+async function probeBase44(serverUrl: string, token: string | null): Promise<McpProbe> {
+  if (!token) {
+    return { ok: false, status: 0, serverInfo: {}, tools: [], detail: "Add a Base44 personal access token to check this connector." };
+  }
+  let base = "https://app.base44.com";
+  try {
+    base = new URL(serverUrl).origin;
+  } catch {
+    // keep the default host
+  }
+  try {
+    const response = await fetch(`${base}/api/apps`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        status: response.status,
+        serverInfo: {},
+        tools: [],
+        detail: "Base44 rejected the saved token. Create a new personal access token in Base44 (Settings → Secrets → Personal access tokens) and paste it here.",
+      };
+    }
+    if (!response.ok) {
+      return { ok: false, status: response.status, serverInfo: {}, tools: [], detail: `Base44 answered HTTP ${response.status}.` };
+    }
+    const apps = await response.json().catch(() => null);
+    const count = Array.isArray(apps) ? apps.length : 0;
+    return {
+      ok: true,
+      status: response.status,
+      serverInfo: { name: "Base44" },
+      tools: [],
+      detail: `Connected — the token reaches ${count} app${count === 1 ? "" : "s"}.`,
+    };
+  } catch (error) {
+    return { ok: false, status: 0, serverInfo: {}, tools: [], detail: `Could not reach Base44: ${(error as Error).message}` };
+  }
+}
+
 async function testConnector(db: any, key: ConnectorKey, row: any) {
   const token = row.auth_type === "none" ? null : await ensureAccessToken(db, row);
-  const probe = await probeMcp(row.server_url, token);
+  // Base44 personal access tokens work on its API, never on its OAuth-only MCP server.
+  const probe = key === "base44" && row.auth_type === "bearer"
+    ? await probeBase44(row.server_url, token)
+    : await probeMcp(row.server_url, token);
+  // A website URL is the usual mistake, so name the endpoint that does answer.
+  const detail = probe.webPage && probe.status !== 401 && probe.status !== 403
+    ? `${probe.detail} ${LABELS[key]}'s MCP endpoint is ${defaultServerUrl(key)}.`
+    : probe.detail;
   const { data: updated, error } = await db
     .from("integration_connectors")
     .update({
       status: probe.ok ? "connected" : "error",
-      status_detail: probe.detail,
+      status_detail: detail,
       server_info: probe.serverInfo,
       tool_names: probe.tools,
       last_checked_at: new Date().toISOString(),
@@ -300,7 +351,7 @@ async function startOAuth(db: any, body: any, userEmail: string) {
 
 function signInRefusal(key: ConnectorKey, reason: string): string {
   if (key === "base44" && /redirect uri/i.test(reason)) {
-    return "Base44 only sends sign-in back to Claude, ChatGPT or an app on your own machine, so it won't return to this app. Connect Base44 with a personal access token instead (Settings → Secrets → Personal access tokens), or use a Public App MCP URL with no authentication.";
+    return "Base44 only returns sign-in to Claude and ChatGPT, so its sign-in page cannot send you back to this site, even on your own domain. Connect Base44 with a personal access token instead (Settings → Secrets → Personal access tokens), or use a Public App MCP URL with no authentication.";
   }
   return reason;
 }
