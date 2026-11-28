@@ -4,6 +4,8 @@ import { deleteRecord, getRecord, listRecords, updateRecord } from "@/api/data";
 import { useCrm } from "@/lib/CrmContext";
 import { formatZAR, projectProgress, canAccess, canEditProjects } from "@/lib/crmConstants";
 import ConfirmDialog from "@/components/crm/ConfirmDialog";
+import Modal from "@/components/crm/Modal";
+import ProjectFormFields, { projectToForm, projectPayload, validateProjectForm } from "@/components/crm/ProjectForm";
 
 export default function ProjectDetail() {
   const { member } = useCrm();
@@ -15,6 +17,10 @@ export default function ProjectDetail() {
   const [savingSpent, setSavingSpent] = useState(false);
   const [toggling, setToggling] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({});
+  const [formErrors, setFormErrors] = useState({});
+  const [savingEdit, setSavingEdit] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState("");
 
@@ -72,6 +78,28 @@ export default function ProjectDetail() {
     }
   };
 
+  const startEdit = () => {
+    setForm(projectToForm(project));
+    setFormErrors({});
+    setEditing(true);
+  };
+
+  const saveEdit = async () => {
+    const er = validateProjectForm(form, project.kind);
+    setFormErrors(er);
+    if (Object.keys(er).length > 0) return;
+    setSavingEdit(true);
+    try {
+      await updateRecord("projects", project.id, projectPayload(form, project.kind, project.tasks));
+      setEditing(false);
+      await load();
+    } catch (error) {
+      setFormErrors({ submit: error.message || "Could not save the project." });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleDelete = async () => {
     try {
       await deleteRecord("projects", project.id);
@@ -97,7 +125,12 @@ export default function ProjectDetail() {
           <span className="pbp-pill">
             {project.kind === "client" ? clientName(project.client_id) : "Internal"} · {project.type}
           </span>
-          <button className="pbp-btn pbp-btn--o" onClick={() => navigate("/admin/projects")}>Close</button>
+          <div style={{ display: "flex", gap: 10 }}>
+            {canEdit && (
+              <button className="pbp-btn pbp-btn--o" onClick={startEdit}>Edit details</button>
+            )}
+            <button className="pbp-btn pbp-btn--o" onClick={() => navigate("/admin/projects")}>Close</button>
+          </div>
         </div>
 
         <h2>{project.name}</h2>
@@ -192,6 +225,13 @@ export default function ProjectDetail() {
           onConfirm={handleDelete}
           onCancel={() => setConfirmDelete(false)}
         />
+      )}
+
+      {editing && (
+        <Modal title="Edit project" onClose={() => setEditing(false)} onSave={saveEdit} saving={savingEdit}>
+          <ProjectFormFields form={form} setForm={setForm} errors={formErrors} kind={project.kind} clients={clients} />
+          {formErrors.submit && <span className="crm-field-err">{formErrors.submit}</span>}
+        </Modal>
       )}
     </>
   );
