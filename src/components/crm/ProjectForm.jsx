@@ -5,6 +5,10 @@ import { PROJECT_TYPES } from "@/lib/crmConstants";
 export const PLATFORMS = ["Base44", "Base Code", "Claude", "Gemini", "Other"];
 export const BACKENDS = ["Base44", "Supabase", "Local", "Other"];
 export const DEPLOYMENTS = ["Base44", "Netlify", "Vercel", "Cloudflare", "Other"];
+export const LOGIN_METHODS = [
+  { value: "password", label: "Email & password" },
+  { value: "google", label: "Google" },
+];
 
 export const emptyProjectForm = () => ({
   name: "",
@@ -18,6 +22,9 @@ export const emptyProjectForm = () => ({
   platform: "",
   backend: "",
   deployment: "",
+  login_method: "password",
+  login_email: "",
+  login_password: "",
   workspace_name: "",
   app_url: "",
 });
@@ -34,6 +41,9 @@ export const projectToForm = (project) => ({
   platform: project.platform || "",
   backend: project.backend || "",
   deployment: project.deployment || "",
+  login_method: project.login_method || "password",
+  login_email: project.login_email || "",
+  login_password: project.login_password || "",
   workspace_name: project.workspace_name || "",
   app_url: project.app_url || "",
 });
@@ -68,6 +78,9 @@ export const projectPayload = (form, kind, existingTasks = []) => ({
   platform: form.platform || "",
   backend: form.backend || "",
   deployment: form.deployment || "",
+  login_method: form.login_method || "password",
+  login_email: form.login_email || "",
+  login_password: form.login_method === "google" ? "" : (form.login_password || ""),
   workspace_name: form.workspace_name || "",
   app_url: form.app_url || "",
 });
@@ -137,6 +150,27 @@ export default function ProjectFormFields({ form, setForm, errors = {}, kind, cl
           ))}
         </select>
       </ModalField>
+      <ModalField label="Login method">
+        <select className={inputClass} value={form.login_method} onChange={set("login_method")}>
+          {LOGIN_METHODS.map((m) => (
+            <option key={m.value} value={m.value}>{m.label}</option>
+          ))}
+        </select>
+      </ModalField>
+      <ModalField label={form.login_method === "google" ? "Google account email" : "Login email"}>
+        <input className={inputClass} type="email" value={form.login_email} onChange={set("login_email")} />
+      </ModalField>
+      {form.login_method !== "google" && (
+        <ModalField label="Login password">
+          <input
+            className={inputClass}
+            type="password"
+            autoComplete="new-password"
+            value={form.login_password}
+            onChange={set("login_password")}
+          />
+        </ModalField>
+      )}
       <ModalField label="Workspace name">
         <input className={inputClass} value={form.workspace_name} onChange={set("workspace_name")} placeholder="e.g. my-team" />
       </ModalField>
