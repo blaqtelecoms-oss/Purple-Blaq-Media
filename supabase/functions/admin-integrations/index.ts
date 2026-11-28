@@ -1,6 +1,6 @@
 import { authorizeCrmRequest, createServiceClient } from "../_shared/auth.ts";
 import { jsonResponse, optionsResponse } from "../_shared/cors.ts";
-import { probeMcp } from "../_shared/mcp.ts";
+import { probeMcp, readableDetail } from "../_shared/mcp.ts";
 import {
   authorizeUrl,
   checkAuthorizationRequest,
@@ -67,7 +67,7 @@ function shapeConnector(key: ConnectorKey, row: any) {
     auth_type: (row?.auth_type as "oauth" | "bearer" | "none") || DEFAULT_AUTH[key],
     configured: Boolean(row),
     status: row?.status || "disconnected",
-    status_detail: row?.status_detail || "",
+    status_detail: readableDetail(row?.status_detail || ""),
     server_info: row?.server_info || {},
     tool_names: row?.tool_names || [],
     last_checked_at: row?.last_checked_at || null,
@@ -152,11 +152,15 @@ async function ensureAccessToken(db: any, row: any): Promise<string | null> {
 async function testConnector(db: any, key: ConnectorKey, row: any) {
   const token = row.auth_type === "none" ? null : await ensureAccessToken(db, row);
   const probe = await probeMcp(row.server_url, token);
+  // A website URL is the usual mistake, so name the endpoint that does answer.
+  const detail = probe.webPage && probe.status !== 401 && probe.status !== 403
+    ? `${probe.detail} ${LABELS[key]}'s MCP endpoint is ${defaultServerUrl(key)}.`
+    : probe.detail;
   const { data: updated, error } = await db
     .from("integration_connectors")
     .update({
       status: probe.ok ? "connected" : "error",
-      status_detail: probe.detail,
+      status_detail: detail,
       server_info: probe.serverInfo,
       tool_names: probe.tools,
       last_checked_at: new Date().toISOString(),

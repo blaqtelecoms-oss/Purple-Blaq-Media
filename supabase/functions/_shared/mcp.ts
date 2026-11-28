@@ -12,7 +12,22 @@ export type McpProbe = {
   serverInfo: Record<string, unknown>;
   tools: string[];
   detail: string;
+  /** The URL answered with an HTML page, so it is a website rather than an MCP endpoint. */
+  webPage?: boolean;
 };
+
+/** Collapses a server's answer into one readable line — markup never reaches the UI. */
+export function readableDetail(value: string): string {
+  const text = String(value || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > 300 ? `${text.slice(0, 297).trimEnd()}…` : text;
+}
 
 const PROTOCOL_VERSION = "2025-06-18";
 
@@ -103,7 +118,12 @@ export async function probeMcp(serverUrl: string, token: string | null): Promise
   }
 
   const text = await response.text();
-  const payload = parseMessage(text, response.headers.get("content-type") || "");
+  const contentType = response.headers.get("content-type") || "";
+  const payload = parseMessage(text, contentType);
+  // A plain website answers the handshake with its own HTML page.
+  const webPage = /^\s*<(!doctype|html|head|body)/i.test(text) || contentType.includes("text/html");
+  const webPageDetail =
+    `The URL answered with a web page instead of an MCP server (HTTP ${response.status}). Check that the connector URL is the MCP endpoint.`;
 
   if (!response.ok) {
     const reason = payload?.error_description || payload?.error?.message || payload?.error;
@@ -112,18 +132,23 @@ export async function probeMcp(serverUrl: string, token: string | null): Promise
         ? "The server rejected the saved credentials. Check the token."
         : "The server requires authentication. Add an access token for this connector."
       : typeof reason === "string" && reason
-        ? reason
-        : text.slice(0, 200) || `The server answered HTTP ${response.status}.`;
-    return { ok: false, status: response.status, serverInfo: {}, tools: [], detail };
+        ? readableDetail(reason)
+        : webPage
+          ? webPageDetail
+          : readableDetail(text) || `The server answered HTTP ${response.status}.`;
+    return { ok: false, status: response.status, serverInfo: {}, tools: [], detail, webPage };
   }
 
   if (!payload || payload.error) {
+    const reason = payload?.error?.message;
     return {
       ok: false,
       status: response.status,
       serverInfo: {},
       tools: [],
-      detail: payload?.error?.message || "The server did not answer the MCP handshake.",
+      detail: (typeof reason === "string" && readableDetail(reason))
+        || (webPage ? webPageDetail : "The server did not answer the MCP handshake."),
+      webPage,
     };
   }
 
