@@ -89,6 +89,131 @@ async function listTools(
   }
 }
 
+export type McpTool = {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+};
+
+export type McpToolResult = {
+  ok: boolean;
+  summary?: string;
+  data?: unknown;
+  error?: string;
+};
+
+/**
+ * A live MCP session, used by the AI assistant to run a connected server's tools
+ * (for example Supabase's `execute_sql`). One session per assistant request.
+ */
+export class McpSession {
+  private constructor(
+    private serverUrl: string,
+    private headers: Record<string, string>,
+    private sessionId: string | null,
+  ) {}
+
+  static async open(serverUrl: string, token: string | null): Promise<McpSession | null> {
+    const headers = baseHeaders(token);
+    try {
+      const response = await fetch(serverUrl, {
+        method: "POST",
+        headers,
+        signal: AbortSignal.timeout(20_000),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: {},
+            clientInfo: { name: "purple-blaq-crm", version: "1.0.0" },
+          },
+        }),
+      });
+      if (!response.ok) return null;
+      const payload = parseMessage(await response.text(), response.headers.get("content-type") || "");
+      if (!payload?.result) return null;
+
+      const session = new McpSession(serverUrl, headers, response.headers.get("mcp-session-id"));
+      if (session.sessionId) {
+        await fetch(serverUrl, {
+          method: "POST",
+          headers: session.withSession(),
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+        }).catch(() => null);
+      }
+      return session;
+    } catch {
+      return null;
+    }
+  }
+
+  private withSession(): Record<string, string> {
+    return this.sessionId ? { ...this.headers, "Mcp-Session-Id": this.sessionId } : this.headers;
+  }
+
+  async listTools(): Promise<McpTool[]> {
+    if (!this.sessionId) return [];
+    try {
+      const response = await fetch(this.serverUrl, {
+        method: "POST",
+        headers: this.withSession(),
+        signal: AbortSignal.timeout(20_000),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+      });
+      if (!response.ok) return [];
+      const payload = parseMessage(await response.text(), response.headers.get("content-type") || "");
+      const tools = payload?.result?.tools;
+      if (!Array.isArray(tools)) return [];
+      return tools
+        .filter((tool: any) => typeof tool?.name === "string")
+        .map((tool: any) => ({
+          name: tool.name,
+          description: typeof tool.description === "string" ? tool.description : undefined,
+          inputSchema: tool.inputSchema,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async callTool(name: string, args: unknown): Promise<McpToolResult> {
+    try {
+      const response = await fetch(this.serverUrl, {
+        method: "POST",
+        headers: this.withSession(),
+        signal: AbortSignal.timeout(30_000),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args ?? {} } }),
+      });
+      const payload = parseMessage(await response.text(), response.headers.get("content-type") || "");
+      if (!response.ok) {
+        return { ok: false, error: readableDetail(payload?.error?.message || `The server answered HTTP ${response.status}.`) };
+      }
+      if (payload?.error) {
+        return { ok: false, error: readableDetail(payload.error.message || "The server tool failed.") };
+      }
+      const content = payload?.result?.content;
+      const text = Array.isArray(content)
+        ? content.filter((part: any) => part?.type === "text").map((part: any) => String(part.text || "")).join("\n")
+        : "";
+      if (payload?.result?.isError) {
+        return { ok: false, error: readableDetail(text || "The server tool reported an error.") };
+      }
+      let data: unknown = text;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        // keep the plain text answer
+      }
+      return { ok: true, summary: `${name} ran`, data };
+    } catch (error) {
+      return { ok: false, error: `Could not reach the server: ${(error as Error).message}` };
+    }
+  }
+}
+
 export async function probeMcp(serverUrl: string, token: string | null): Promise<McpProbe> {
   const headers = baseHeaders(token);
   let response: Response;

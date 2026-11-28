@@ -15,6 +15,8 @@ const SUGGESTIONS = [
   "How many projects do we have?",
   "Which integrations are connected?",
   "List our clients",
+  "List the tables in Supabase",
+  "Show my Base44 apps",
   "Add a project for a new website",
 ];
 
@@ -119,7 +121,7 @@ export default function Assistant() {
       <div className="crm-top">
         <div>
           <h1>AI <em>ASSISTANT</em></h1>
-          <div className="crm-sub">Ask about clients, projects and integrations — or tell it to add, edit or delete a project.</div>
+          <div className="crm-sub">Ask about clients, projects and integrations — or tell it to read and change data in the CRM, Supabase or Base44.</div>
         </div>
         {messages.length > 0 && (
           <button className="crm-b crm-b--g" onClick={reset} disabled={busy}>New chat</button>
