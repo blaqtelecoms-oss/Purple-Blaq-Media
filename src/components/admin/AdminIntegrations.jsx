@@ -1,98 +1,153 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/utils/supabase";
+import ConfirmDialog from "@/components/crm/ConfirmDialog";
+import { CONNECTOR_PRESETS } from "@/lib/connectorConstants";
+import ConnectorCard from "./ConnectorCard";
+import ConnectorDialog from "./ConnectorDialog";
 
 /**
- * Admin-level integration status: Supabase project and Base44 workspace.
- * Both are server-side connections, so the live status comes from the
- * admin-integrations edge function (Admin role only).
+ * Admin-level connectors. Supabase and Base44 are configured like connectors on
+ * hosted assistants: a server URL, an authentication choice, then a live MCP
+ * handshake. Credentials are stored by the admin-integrations edge function and
+ * never sent back to the browser.
  */
 export default function AdminIntegrations() {
-  const [status, setStatus] = useState(null);
+  const [state, setState] = useState(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [confirming, setConfirming] = useState(null);
+
+  const call = useCallback(async (body) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-integrations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` },
+      body: JSON.stringify(body),
+    });
+    const result = await res.json();
+    if (!res.ok || result.error) throw new Error(result.error || `Request failed (${res.status}).`);
+    return result;
+  }, []);
 
   const load = useCallback(async () => {
-    setBusy(true);
     setError("");
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-integrations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` },
-      });
-      const result = await res.json();
-      if (!res.ok || result.error) throw new Error(result.error || `Status check failed (${res.status}).`);
-      setStatus(result);
+      setState(await call({ action: "status" }));
     } catch (err) {
-      setError(err.message || "Could not check the admin integrations.");
-    } finally {
-      setBusy(false);
+      setError(err.message || "Could not load the admin connectors.");
     }
-  }, []);
+  }, [call]);
 
   useEffect(() => { load(); }, [load]);
 
-  const supabaseStatus = status?.supabase;
-  const base44Status = status?.base44;
+  const test = async (connector) => {
+    setBusy(connector.key);
+    setNotice(null);
+    try {
+      const result = await call({ action: "test", key: connector.key });
+      setNotice({
+        ok: result.connector.status === "connected",
+        text: result.connector.status_detail || "Connection checked.",
+      });
+      await load();
+    } catch (err) {
+      setNotice({ ok: false, text: err.message || "Could not test the connection." });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const save = async (form) => {
+    setBusy(form.key);
+    setNotice(null);
+    try {
+      const result = await call({ action: "save", ...form });
+      setEditing(null);
+      setNotice({
+        ok: result.connector.status === "connected",
+        text: result.connector.status_detail || "Connector saved.",
+      });
+      await load();
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const disconnect = async (connector) => {
+    setConfirming(null);
+    setBusy(connector.key);
+    setNotice(null);
+    try {
+      await call({ action: "disconnect", key: connector.key });
+      setNotice({ ok: true, text: `${connector.label} disconnected.` });
+      await load();
+    } catch (err) {
+      setNotice({ ok: false, text: err.message || "Could not disconnect." });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const connectors = (state?.connectors || []).map((connector) => ({
+    ...(CONNECTOR_PRESETS.find((preset) => preset.key === connector.key) || {}),
+    ...connector,
+  }));
 
   return (
     <section>
       <div className="crm-top" style={{ marginBottom: 14 }}>
         <div>
           <h2 style={{ margin: 0, fontSize: 18 }}>Admin level integrations</h2>
-          <div className="crm-sub">Server-side connections with elevated access. Only admins see these.</div>
+          <div className="crm-sub">
+            Each connector is a remote MCP server: enter its URL, choose how to authenticate, then test the handshake.
+          </div>
         </div>
-        <button className="crm-b crm-b--g" onClick={load} disabled={busy}>
-          {busy ? "Checking…" : "Test connections"}
+        <button className="crm-b crm-b--g" onClick={load} disabled={Boolean(busy)}>
+          {busy ? "Checking…" : "Refresh status"}
         </button>
       </div>
 
       {error && <p className="crm-field-err" role="alert">{error}</p>}
 
-      <div className="crm-grid crm-k3">
-        <div className="crm-card">
-          <h3 style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            Supabase
-            {!status ? <span className="crm-pill">Checking</span>
-              : supabaseStatus?.connected ? <span className="crm-pill ok">Connected</span>
-              : <span className="crm-pill warn">Not connected</span>}
-          </h3>
-          <p style={{ color: "var(--mut)", fontSize: 13, margin: "0 0 8px", lineHeight: 1.5 }}>
-            Database, auth and edge functions behind the CRM. Checked live against your project with the service role.
-          </p>
-          <span className="crm-pill">Admin level</span>
-          {supabaseStatus?.project_ref && (
-            <p style={{ color: "var(--mut)", fontSize: 12, margin: "10px 0 0" }}>
-              Project {supabaseStatus.project_ref}
-              {supabaseStatus.counts
-                ? ` · ${supabaseStatus.counts.projects} projects · ${supabaseStatus.counts.clients} clients · ${supabaseStatus.counts.team_members} team members`
-                : ""}
-            </p>
-          )}
-          {supabaseStatus?.detail && (
-            <p style={{ color: "var(--mut)", fontSize: 12, margin: "8px 0 0" }}>{supabaseStatus.detail}</p>
-          )}
+      {notice && (
+        <div className="crm-card" style={{ marginBottom: 18, borderColor: notice.ok ? "var(--ok)" : "var(--warn)" }}>
+          <p style={{ margin: 0, color: notice.ok ? "var(--ok)" : "var(--warn)" }}>{notice.text}</p>
         </div>
+      )}
 
-        <div className="crm-card">
-          <h3 style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            Base44
-            {!status ? <span className="crm-pill">Checking</span>
-              : base44Status?.connected ? <span className="crm-pill ok">Connected</span>
-              : <span className="crm-pill warn">Not connected</span>}
-          </h3>
-          <p style={{ color: "var(--mut)", fontSize: 13, margin: "0 0 8px", lineHeight: 1.5 }}>
-            Builds and hosts this CRM workspace. The AI assistant runs on Base44&apos;s Cloudflare Workers AI connection.
-          </p>
-          <span className="crm-pill">Admin level</span>
-          {base44Status?.environment && (
-            <p style={{ color: "var(--mut)", fontSize: 12, margin: "10px 0 0" }}>{base44Status.environment}</p>
-          )}
-          {base44Status?.detail && (
-            <p style={{ color: "var(--mut)", fontSize: 12, margin: "8px 0 0" }}>{base44Status.detail}</p>
-          )}
+      {!state && !error ? (
+        <div className="crm-loading"><div className="crm-spinner" /></div>
+      ) : (
+        <div className="crm-grid crm-k3">
+          {connectors.map((connector) => (
+            <ConnectorCard
+              key={connector.key}
+              connector={connector}
+              database={connector.key === "supabase" ? state?.database : null}
+              busy={busy === connector.key}
+              onConfigure={() => { setNotice(null); setEditing(connector); }}
+              onTest={() => test(connector)}
+              onDisconnect={() => setConfirming(connector)}
+            />
+          ))}
         </div>
-      </div>
+      )}
+
+      {editing && (
+        <ConnectorDialog connector={editing} onClose={() => setEditing(null)} onSave={save} />
+      )}
+
+      {confirming && (
+        <ConfirmDialog
+          title={`Disconnect ${confirming.label}?`}
+          message="The saved credentials are removed. You can connect again at any time."
+          confirmLabel="Disconnect"
+          onConfirm={() => disconnect(confirming)}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
     </section>
   );
 }
