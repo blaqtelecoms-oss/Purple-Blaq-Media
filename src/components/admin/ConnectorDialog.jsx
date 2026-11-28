@@ -7,8 +7,15 @@ import { AUTH_LABELS } from "@/lib/connectorConstants";
  * assistants: server URL, authentication choice, credentials, then connect.
  */
 export default function ConnectorDialog({ connector, onClose, onSave }) {
+  // Providers that only return sign-in to their own hosted assistants can't use
+  // the browser flow from here, so they go straight to the token path.
+  const oauthSupported = connector.oauthSupported !== false;
   const [serverUrl, setServerUrl] = useState(connector.server_url || connector.defaultServerUrl || "");
-  const [authType, setAuthType] = useState(connector.auth_type || "oauth");
+  const [authType, setAuthType] = useState(
+    connector.auth_type === "oauth" && !oauthSupported
+      ? "bearer"
+      : connector.auth_type || connector.defaultAuthType || "oauth",
+  );
   const [accessToken, setAccessToken] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -50,11 +57,17 @@ export default function ConnectorDialog({ connector, onClose, onSave }) {
 
       <ModalField label="Authentication">
         <select className={inputClass} value={authType} onChange={(e) => setAuthType(e.target.value)}>
-          <option value="oauth">{AUTH_LABELS.oauth}</option>
+          {oauthSupported && <option value="oauth">{AUTH_LABELS.oauth}</option>}
           <option value="bearer">{AUTH_LABELS.bearer}</option>
           <option value="none">{AUTH_LABELS.none}</option>
         </select>
       </ModalField>
+
+      {!oauthSupported && connector.oauthNote && (
+        <p style={{ color: "var(--mut)", fontSize: 12, margin: "0 0 4px", lineHeight: 1.5 }}>
+          {connector.oauthNote}
+        </p>
+      )}
 
       {authType === "oauth" && (
         <p style={{ color: "var(--mut)", fontSize: 12, margin: "0 0 4px", lineHeight: 1.5 }}>
@@ -77,7 +90,10 @@ export default function ConnectorDialog({ connector, onClose, onSave }) {
             autoComplete="off"
           />
           <span style={{ display: "block", fontSize: 11, color: "var(--mut)", marginTop: 4 }}>
-            {connector.tokenHint}
+            {connector.tokenHint}{" "}
+            {connector.tokenUrl && (
+              <a href={connector.tokenUrl} target="_blank" rel="noreferrer">Create a token ↗</a>
+            )}
           </span>
         </ModalField>
       )}

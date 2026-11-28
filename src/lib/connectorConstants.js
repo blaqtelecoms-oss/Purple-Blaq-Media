@@ -11,6 +11,7 @@ export const CONNECTOR_PRESETS = [
     docsUrl: "https://supabase.com/docs/guides/ai-tools/mcp",
     defaultServerUrl: "https://mcp.supabase.com/mcp",
     defaultAuthType: "oauth",
+    oauthSupported: true,
     tokenHint: "Or paste a Supabase personal access token (sbp_…) from supabase.com/dashboard/account/tokens.",
   },
   {
@@ -20,8 +21,11 @@ export const CONNECTOR_PRESETS = [
     docsUrl: "https://docs.base44.com/Workspaces/Personal-access-tokens",
     defaultServerUrl: "https://app.base44.com/mcp",
     defaultAuthType: "bearer",
+    oauthSupported: false,
+    tokenUrl: "https://app.base44.com/settings/secrets",
     tokenHint: "Create a personal access token in Base44 (Settings → Secrets → Personal access tokens) and paste it here.",
-    oauthNote: "Base44 only sends sign-in back to Claude, ChatGPT or an app on your own machine, so sign-in won't return here — use a personal access token.",
+    oauthNote:
+      "Base44 only returns sign-in to Claude and ChatGPT, so its sign-in page can't send you back to this site — not even on your public domain. Use a personal access token instead.",
   },
 ];
 

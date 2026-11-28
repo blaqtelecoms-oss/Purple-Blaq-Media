@@ -14,7 +14,7 @@ export default function ConnectorCard({ connector, database, busy, onConnect, on
   const status = STATUS_LABELS[connector.status] || STATUS_LABELS.disconnected;
   const info = connector.server_info || {};
   const toolCount = connector.tool_names?.length || 0;
-  const signedIn = connector.auth_type === "oauth";
+  const signedIn = connector.auth_type === "oauth" && connector.oauthSupported !== false;
 
   return (
     <div className="crm-card">

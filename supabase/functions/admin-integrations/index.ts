@@ -300,7 +300,7 @@ async function startOAuth(db: any, body: any, userEmail: string) {
 
 function signInRefusal(key: ConnectorKey, reason: string): string {
   if (key === "base44" && /redirect uri/i.test(reason)) {
-    return "Base44 only sends sign-in back to Claude, ChatGPT or an app on your own machine, so it won't return to this app. Connect Base44 with a personal access token instead (Settings → Secrets → Personal access tokens), or use a Public App MCP URL with no authentication.";
+    return "Base44 only returns sign-in to Claude and ChatGPT, so its sign-in page cannot send you back to this site, even on your own domain. Connect Base44 with a personal access token instead (Settings → Secrets → Personal access tokens), or use a Public App MCP URL with no authentication.";
   }
   return reason;
 }
