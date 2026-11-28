@@ -8,12 +8,13 @@ function formatWhen(value) {
 
 /**
  * One admin connector card: live status, discovered server details and the
- * configure / test / disconnect actions.
+ * connect / configure / test / disconnect actions.
  */
-export default function ConnectorCard({ connector, database, busy, onConfigure, onTest, onDisconnect }) {
+export default function ConnectorCard({ connector, database, busy, onConnect, onConfigure, onTest, onDisconnect }) {
   const status = STATUS_LABELS[connector.status] || STATUS_LABELS.disconnected;
   const info = connector.server_info || {};
   const toolCount = connector.tool_names?.length || 0;
+  const signedIn = connector.auth_type === "oauth";
 
   return (
     <div className="crm-card">
@@ -39,6 +40,12 @@ export default function ConnectorCard({ connector, database, busy, onConfigure, 
         </p>
       )}
 
+      {connector.status === "connected" && connector.account_label && (
+        <p style={{ color: "var(--mut)", fontSize: 12, margin: "4px 0 0" }}>
+          Signed in as {connector.account_label}
+        </p>
+      )}
+
       {connector.status === "connected" && connector.last_checked_at && (
         <p style={{ color: "var(--mut)", fontSize: 12, margin: "4px 0 0" }}>
           Last checked {formatWhen(connector.last_checked_at)}
@@ -60,6 +67,11 @@ export default function ConnectorCard({ connector, database, busy, onConfigure, 
       )}
 
       <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {signedIn && (
+          <button className="crm-b" onClick={onConnect} disabled={busy}>
+            {busy ? "Opening…" : connector.has_token ? "Reconnect" : "Connect"}
+          </button>
+        )}
         <button className="crm-b crm-b--g" onClick={onConfigure} disabled={busy}>
           {connector.configured ? "Edit configuration" : "Configure"}
         </button>

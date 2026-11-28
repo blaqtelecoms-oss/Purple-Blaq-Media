@@ -1,6 +1,17 @@
 import { authorizeCrmRequest, createServiceClient } from "../_shared/auth.ts";
 import { jsonResponse, optionsResponse } from "../_shared/cors.ts";
 import { probeMcp } from "../_shared/mcp.ts";
+import {
+  authorizeUrl,
+  checkAuthorizationRequest,
+  discoverAuthServer,
+  exchangeCode,
+  fetchAccountLabel,
+  pkcePair,
+  randomToken,
+  refreshAccessToken,
+  registerClient,
+} from "../_shared/oauth.ts";
 
 /**
  * Admin connectors for external platforms (Admin role only).
@@ -10,6 +21,8 @@ import { probeMcp } from "../_shared/mcp.ts";
  *   POST { action: "status" }   -> connector cards + live database check
  *   POST { action: "save", key, serverUrl, authType, accessToken }
  *   POST { action: "test", key } -> MCP initialize / tools/list with the saved credentials
+ *   POST { action: "oauth_start", key, serverUrl, origin } -> provider sign-in URL
+ *   POST { action: "oauth_callback", code, state } -> stores tokens, then handshakes
  *   POST { action: "disconnect", key } -> clear credentials
  *
  * Credentials are stored in public.integration_connectors, which only the service
@@ -20,7 +33,15 @@ const CONNECTOR_KEYS = ["supabase", "base44"] as const;
 type ConnectorKey = typeof CONNECTOR_KEYS[number];
 
 const LABELS: Record<ConnectorKey, string> = { supabase: "Supabase", base44: "Base44" };
-const DEFAULT_AUTH: Record<ConnectorKey, "bearer" | "none"> = { supabase: "bearer", base44: "none" };
+const DEFAULT_AUTH: Record<ConnectorKey, "oauth" | "bearer" | "none"> = { supabase: "oauth", base44: "oauth" };
+
+// Scopes the connector asks for when signing in. Empty means the provider's default.
+const OAUTH_SCOPES: Record<ConnectorKey, string> = {
+  supabase: "",
+  base44: "apps:read apps:write sandbox:write app:mcp offline",
+};
+
+const OAUTH_CALLBACK_PATH = "/admin/integrations/callback";
 
 function isConnectorKey(value: unknown): value is ConnectorKey {
   return typeof value === "string" && (CONNECTOR_KEYS as readonly string[]).includes(value);
@@ -35,7 +56,7 @@ function defaultServerUrl(key: ConnectorKey): string {
   if (key === "supabase") {
     return `https://mcp.supabase.com/mcp?project_ref=${supabaseProjectRef()}`;
   }
-  return "";
+  return "https://app.base44.com/mcp";
 }
 
 function shapeConnector(key: ConnectorKey, row: any) {
@@ -43,13 +64,14 @@ function shapeConnector(key: ConnectorKey, row: any) {
     key,
     label: row?.label || LABELS[key],
     server_url: row?.server_url || defaultServerUrl(key),
-    auth_type: (row?.auth_type as "bearer" | "none") || DEFAULT_AUTH[key],
+    auth_type: (row?.auth_type as "oauth" | "bearer" | "none") || DEFAULT_AUTH[key],
     configured: Boolean(row),
     status: row?.status || "disconnected",
     status_detail: row?.status_detail || "",
     server_info: row?.server_info || {},
     tool_names: row?.tool_names || [],
     last_checked_at: row?.last_checked_at || null,
+    account_label: row?.account_label || "",
     has_token: Boolean(row?.access_token),
   };
 }
@@ -96,8 +118,39 @@ async function loadRow(db: any, key: ConnectorKey) {
   return data;
 }
 
+/** Keeps a signed-in connector's access token fresh. */
+async function ensureAccessToken(db: any, row: any): Promise<string | null> {
+  if (row.auth_type !== "oauth") return row.access_token || null;
+  if (!row.access_token) return null;
+
+  const expiresAt = row.token_expires_at ? new Date(row.token_expires_at).getTime() : 0;
+  if (!expiresAt || expiresAt - Date.now() > 60_000) return row.access_token;
+  if (!row.refresh_token || !row.oauth_client_id || !row.oauth_token_endpoint) return row.access_token;
+
+  try {
+    const tokens = await refreshAccessToken({
+      tokenEndpoint: row.oauth_token_endpoint,
+      clientId: row.oauth_client_id,
+      clientSecret: row.oauth_client_secret || null,
+      refreshToken: row.refresh_token,
+    });
+    await db
+      .from("integration_connectors")
+      .update({
+        access_token: tokens.accessToken,
+        refresh_token: tokens.refreshToken || row.refresh_token,
+        token_expires_at: tokens.expiresAt,
+        updated_date: new Date().toISOString(),
+      })
+      .eq("id", row.id);
+    return tokens.accessToken;
+  } catch {
+    return row.access_token;
+  }
+}
+
 async function testConnector(db: any, key: ConnectorKey, row: any) {
-  const token = row.auth_type === "bearer" ? row.access_token || null : null;
+  const token = row.auth_type === "none" ? null : await ensureAccessToken(db, row);
   const probe = await probeMcp(row.server_url, token);
   const { data: updated, error } = await db
     .from("integration_connectors")
@@ -116,6 +169,24 @@ async function testConnector(db: any, key: ConnectorKey, row: any) {
   return shapeConnector(key, updated);
 }
 
+function clearedCredentials() {
+  return {
+    access_token: null,
+    refresh_token: null,
+    token_expires_at: null,
+    oauth_client_id: null,
+    oauth_client_secret: null,
+    oauth_token_endpoint: null,
+    oauth_scope: null,
+    account_label: null,
+    status: "disconnected",
+    status_detail: "",
+    server_info: {},
+    tool_names: [],
+    last_checked_at: null,
+  };
+}
+
 async function saveConnector(db: any, body: any, userEmail: string) {
   const key = body.key;
   if (!isConnectorKey(key)) return jsonResponse({ error: "Unknown connector." }, 400);
@@ -124,7 +195,7 @@ async function saveConnector(db: any, body: any, userEmail: string) {
   if (!/^https?:\/\/[^\s]+$/i.test(serverUrl)) {
     return jsonResponse({ error: "Enter the connector URL, starting with https://" }, 400);
   }
-  const authType = body.authType === "none" ? "none" : "bearer";
+  const authType = ["oauth", "bearer", "none"].includes(body.authType) ? body.authType : "none";
   const accessToken = String(body.accessToken || "").trim();
 
   const existing = await loadRow(db, key);
@@ -136,18 +207,156 @@ async function saveConnector(db: any, body: any, userEmail: string) {
     updated_date: new Date().toISOString(),
     created_by: userEmail,
   };
-  if (existing && existing.auth_type !== authType) {
-    values.access_token = null;
-    values.status = "disconnected";
-    values.status_detail = "";
-    values.server_info = {};
-    values.tool_names = [];
-  }
+  const changedAuth = existing && (existing.auth_type !== authType || existing.server_url !== serverUrl);
+  if (changedAuth) Object.assign(values, clearedCredentials());
   if (authType === "bearer" && accessToken) values.access_token = accessToken;
 
   const { data: row, error } = await db
     .from("integration_connectors")
     .upsert(values, { onConflict: "key" })
+    .select("*")
+    .single();
+  if (error) throw error;
+
+  // Signed-in connectors get their credentials from the sign-in callback.
+  if (authType === "oauth" && !row.access_token) {
+    return jsonResponse({ connector: shapeConnector(key, row) });
+  }
+  return jsonResponse({ connector: await testConnector(db, key, row) });
+}
+
+/** Step 1 of sign-in: register this app and build the provider's sign-in URL. */
+async function startOAuth(db: any, body: any, userEmail: string) {
+  const key = body.key;
+  if (!isConnectorKey(key)) return jsonResponse({ error: "Unknown connector." }, 400);
+
+  const serverUrl = String(body.serverUrl || "").trim();
+  if (!/^https?:\/\/[^\s]+$/i.test(serverUrl)) {
+    return jsonResponse({ error: "Enter the connector URL, starting with https://" }, 400);
+  }
+  const origin = String(body.origin || "").trim().replace(/\/$/, "");
+  if (!/^https?:\/\/[^\s/]+$/i.test(origin)) {
+    return jsonResponse({ error: "Could not work out this app's address for the sign-in redirect." }, 400);
+  }
+  const redirectUri = `${origin}${OAUTH_CALLBACK_PATH}`;
+
+  const server = await discoverAuthServer(serverUrl);
+  const wanted = OAUTH_SCOPES[key].split(" ").filter(Boolean);
+  const scope = server.scopesSupported.length
+    ? wanted.filter((item) => server.scopesSupported.includes(item)).join(" ")
+    : wanted.join(" ");
+  const client = await registerClient(server, redirectUri, "Purple Blaq CRM", scope);
+  const { verifier, challenge } = await pkcePair();
+  const state = randomToken(24);
+
+  const authorizationUrl = authorizeUrl(server, {
+    clientId: client.clientId,
+    redirectUri,
+    state,
+    challenge,
+    scope,
+  });
+
+  // Some providers only sign in a fixed set of apps. Fail with advice here
+  // rather than sending the admin to an error page.
+  const refusal = await checkAuthorizationRequest(authorizationUrl);
+  if (refusal) {
+    return jsonResponse({ error: signInRefusal(key, refusal) }, 400);
+  }
+
+  const existing = await loadRow(db, key);
+  const values: Record<string, unknown> = {
+    key,
+    label: LABELS[key],
+    server_url: serverUrl,
+    auth_type: "oauth",
+    updated_date: new Date().toISOString(),
+    created_by: userEmail,
+  };
+  if (existing && (existing.auth_type !== "oauth" || existing.server_url !== serverUrl)) {
+    Object.assign(values, clearedCredentials());
+  }
+  await db.from("integration_connectors").upsert(values, { onConflict: "key" });
+
+  await db.from("integration_oauth_states").delete().lt(
+    "created_date",
+    new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+  );
+  const { error } = await db.from("integration_oauth_states").insert({
+    state,
+    connector_key: key,
+    server_url: serverUrl,
+    redirect_uri: redirectUri,
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    token_endpoint: server.tokenEndpoint,
+    scope,
+    code_verifier: verifier,
+  });
+  if (error) throw error;
+
+  return jsonResponse({ authorizationUrl });
+}
+
+function signInRefusal(key: ConnectorKey, reason: string): string {
+  if (key === "base44" && /redirect uri/i.test(reason)) {
+    return "Base44 only sends sign-in back to Claude, ChatGPT or an app on your own machine, so it won't return to this app. Connect Base44 with a personal access token instead (Settings → Secrets → Personal access tokens), or use a Public App MCP URL with no authentication.";
+  }
+  return reason;
+}
+
+/** Step 2 of sign-in: exchange the returned code for tokens, then handshake. */
+async function finishOAuth(db: any, body: any, userEmail: string) {
+  const code = String(body.code || "").trim();
+  const state = String(body.state || "").trim();
+  if (!code || !state) {
+    return jsonResponse({ error: "The sign-in response was incomplete. Start the connection again." }, 400);
+  }
+
+  const { data: pending, error: pendingError } = await db
+    .from("integration_oauth_states")
+    .select("*")
+    .eq("state", state)
+    .maybeSingle();
+  if (pendingError) throw pendingError;
+  if (!pending) {
+    return jsonResponse({ error: "This sign-in attempt has expired. Start the connection again." }, 400);
+  }
+  await db.from("integration_oauth_states").delete().eq("state", state);
+
+  const key = pending.connector_key as ConnectorKey;
+  if (!isConnectorKey(key)) return jsonResponse({ error: "Unknown connector." }, 400);
+
+  const tokens = await exchangeCode({
+    tokenEndpoint: pending.token_endpoint,
+    clientId: pending.client_id,
+    clientSecret: pending.client_secret || null,
+    code,
+    codeVerifier: pending.code_verifier,
+    redirectUri: pending.redirect_uri,
+  });
+
+  const server = await discoverAuthServer(pending.server_url).catch(() => null);
+  const accountLabel = await fetchAccountLabel(server?.userinfoEndpoint || null, tokens.accessToken);
+
+  const { data: row, error } = await db
+    .from("integration_connectors")
+    .upsert({
+      key,
+      label: LABELS[key],
+      server_url: pending.server_url,
+      auth_type: "oauth",
+      access_token: tokens.accessToken,
+      refresh_token: tokens.refreshToken,
+      token_expires_at: tokens.expiresAt,
+      oauth_client_id: pending.client_id,
+      oauth_client_secret: pending.client_secret || null,
+      oauth_token_endpoint: pending.token_endpoint,
+      oauth_scope: tokens.scope || pending.scope || null,
+      account_label: accountLabel || null,
+      updated_date: new Date().toISOString(),
+      created_by: userEmail,
+    }, { onConflict: "key" })
     .select("*")
     .single();
   if (error) throw error;
@@ -185,6 +394,10 @@ Deno.serve(async (request: Request) => {
       }
       case "save":
         return await saveConnector(db, body, auth.userEmail);
+      case "oauth_start":
+        return await startOAuth(db, body, auth.userEmail);
+      case "oauth_callback":
+        return await finishOAuth(db, body, auth.userEmail);
       case "test": {
         if (!isConnectorKey(body.key)) return jsonResponse({ error: "Unknown connector." }, 400);
         const row = await loadRow(db, body.key);
@@ -197,15 +410,7 @@ Deno.serve(async (request: Request) => {
         if (!row) return jsonResponse({ error: "This connector is not configured." }, 400);
         const { data: updated, error } = await db
           .from("integration_connectors")
-          .update({
-            access_token: null,
-            status: "disconnected",
-            status_detail: "",
-            server_info: {},
-            tool_names: [],
-            last_checked_at: null,
-            updated_date: new Date().toISOString(),
-          })
+          .update({ ...clearedCredentials(), updated_date: new Date().toISOString() })
           .eq("id", row.id)
           .select("*")
           .single();

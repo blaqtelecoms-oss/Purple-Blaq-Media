@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { supabase } from "@/utils/supabase";
+import { callAdminIntegrations } from "@/lib/integrationsApi";
 import ConfirmDialog from "@/components/crm/ConfirmDialog";
 import { CONNECTOR_PRESETS } from "@/lib/connectorConstants";
 import ConnectorCard from "./ConnectorCard";
@@ -8,8 +8,8 @@ import ConnectorDialog from "./ConnectorDialog";
 /**
  * Admin-level connectors. Supabase and Base44 are configured like connectors on
  * hosted assistants: a server URL, an authentication choice, then a live MCP
- * handshake. Credentials are stored by the admin-integrations edge function and
- * never sent back to the browser.
+ * handshake. Signing in sends the admin to the provider and back to
+ * /admin/integrations/callback; credentials never reach the browser.
  */
 export default function AdminIntegrations() {
   const [state, setState] = useState(null);
@@ -19,26 +19,14 @@ export default function AdminIntegrations() {
   const [editing, setEditing] = useState(null);
   const [confirming, setConfirming] = useState(null);
 
-  const call = useCallback(async (body) => {
-    const { data: { session } } = await supabase.auth.getSession();
-    const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-integrations`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` },
-      body: JSON.stringify(body),
-    });
-    const result = await res.json();
-    if (!res.ok || result.error) throw new Error(result.error || `Request failed (${res.status}).`);
-    return result;
-  }, []);
-
   const load = useCallback(async () => {
     setError("");
     try {
-      setState(await call({ action: "status" }));
+      setState(await callAdminIntegrations({ action: "status" }));
     } catch (err) {
       setError(err.message || "Could not load the admin connectors.");
     }
-  }, [call]);
+  }, []);
 
   useEffect(() => { load(); }, [load]);
 
@@ -46,7 +34,7 @@ export default function AdminIntegrations() {
     setBusy(connector.key);
     setNotice(null);
     try {
-      const result = await call({ action: "test", key: connector.key });
+      const result = await callAdminIntegrations({ action: "test", key: connector.key });
       setNotice({
         ok: result.connector.status === "connected",
         text: result.connector.status_detail || "Connection checked.",
@@ -59,11 +47,34 @@ export default function AdminIntegrations() {
     }
   };
 
+  /** Sends the browser to the provider's sign-in page. */
+  const connect = async ({ key, serverUrl }) => {
+    setBusy(key);
+    setNotice(null);
+    try {
+      const result = await callAdminIntegrations({
+        action: "oauth_start",
+        key,
+        serverUrl,
+        origin: window.location.origin,
+      });
+      window.location.assign(result.authorizationUrl);
+    } catch (err) {
+      setBusy("");
+      throw err;
+    }
+  };
+
   const save = async (form) => {
     setBusy(form.key);
     setNotice(null);
+    if (form.authType === "oauth") {
+      // The browser leaves for the provider; the dialog stays open if that fails.
+      await connect(form);
+      return;
+    }
     try {
-      const result = await call({ action: "save", ...form });
+      const result = await callAdminIntegrations({ action: "save", ...form });
       setEditing(null);
       setNotice({
         ok: result.connector.status === "connected",
@@ -80,7 +91,7 @@ export default function AdminIntegrations() {
     setBusy(connector.key);
     setNotice(null);
     try {
-      await call({ action: "disconnect", key: connector.key });
+      await callAdminIntegrations({ action: "disconnect", key: connector.key });
       setNotice({ ok: true, text: `${connector.label} disconnected.` });
       await load();
     } catch (err) {
@@ -93,6 +104,7 @@ export default function AdminIntegrations() {
   const connectors = (state?.connectors || []).map((connector) => ({
     ...(CONNECTOR_PRESETS.find((preset) => preset.key === connector.key) || {}),
     ...connector,
+    server_url: connector.server_url || CONNECTOR_PRESETS.find((preset) => preset.key === connector.key)?.defaultServerUrl || "",
   }));
 
   return (
@@ -101,7 +113,7 @@ export default function AdminIntegrations() {
         <div>
           <h2 style={{ margin: 0, fontSize: 18 }}>Admin level integrations</h2>
           <div className="crm-sub">
-            Each connector is a remote MCP server: enter its URL, choose how to authenticate, then test the handshake.
+            Each connector is a remote MCP server: sign in with the provider (or use a token), then check the handshake.
           </div>
         </div>
         <button className="crm-b crm-b--g" onClick={load} disabled={Boolean(busy)}>
@@ -128,6 +140,11 @@ export default function AdminIntegrations() {
               database={connector.key === "supabase" ? state?.database : null}
               busy={busy === connector.key}
               onConfigure={() => { setNotice(null); setEditing(connector); }}
+              onConnect={() => {
+                connect({ key: connector.key, serverUrl: connector.server_url }).catch((err) =>
+                  setNotice({ ok: false, text: err.message || "Could not start the sign-in." })
+                );
+              }}
               onTest={() => test(connector)}
               onDisconnect={() => setConfirming(connector)}
             />
