@@ -136,9 +136,11 @@ export default function ProjectDetail() {
         <h2>{project.name}</h2>
         <p className="pbp-desc">{project.description || "—"}</p>
 
-        {(project.platform || project.workspace_name || project.app_url || project.workspace_url) && (
+        {(project.platform || project.backend || project.deployment || project.workspace_name || project.app_url || project.workspace_url) && (
           <div className="pbp-meta">
             {project.platform && <span className="pbp-pill">{project.platform}</span>}
+            {project.backend && <span className="pbp-pill">Backend: {project.backend}</span>}
+            {project.deployment && <span className="pbp-pill">Deployment: {project.deployment}</span>}
             {project.workspace_name && <span className="pbp-pill">{project.workspace_name}</span>}
             {(project.app_url || project.workspace_url) && (
               <a href={project.app_url || project.workspace_url} target="_blank" rel="noreferrer" className="pbp-pill pbp-pill--lk">

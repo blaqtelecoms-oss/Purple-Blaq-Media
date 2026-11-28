@@ -2,6 +2,10 @@ import { ModalField, inputClass } from "@/components/crm/Modal";
 import FileUpload from "@/components/crm/FileUpload";
 import { PROJECT_TYPES } from "@/lib/crmConstants";
 
+export const PLATFORMS = ["Base44", "Base Code", "Claude", "Gemini", "Other"];
+export const BACKENDS = ["Base44", "Supabase", "Local", "Other"];
+export const DEPLOYMENTS = ["Base44", "Netlify", "Vercel", "Cloudflare", "Other"];
+
 export const emptyProjectForm = () => ({
   name: "",
   type: "Website",
@@ -12,6 +16,8 @@ export const emptyProjectForm = () => ({
   budget: 0,
   client_id: "",
   platform: "",
+  backend: "",
+  deployment: "",
   workspace_name: "",
   app_url: "",
 });
@@ -26,6 +32,8 @@ export const projectToForm = (project) => ({
   budget: project.budget ?? 0,
   client_id: project.client_id || "",
   platform: project.platform || "",
+  backend: project.backend || "",
+  deployment: project.deployment || "",
   workspace_name: project.workspace_name || "",
   app_url: project.app_url || "",
 });
@@ -58,6 +66,8 @@ export const projectPayload = (form, kind, existingTasks = []) => ({
   tasks: formToTasks(form.tasks, existingTasks),
   budget: Number(form.budget) || 0,
   platform: form.platform || "",
+  backend: form.backend || "",
+  deployment: form.deployment || "",
   workspace_name: form.workspace_name || "",
   app_url: form.app_url || "",
 });
@@ -103,9 +113,28 @@ export default function ProjectFormFields({ form, setForm, errors = {}, kind, cl
       <ModalField label="Platform">
         <select className={inputClass} value={form.platform} onChange={set("platform")}>
           <option value="">Select a platform…</option>
-          <option value="Supabase">Supabase</option>
-          <option value="GitHub">GitHub</option>
-          <option value="Other">Other</option>
+          {form.platform && !PLATFORMS.includes(form.platform) && (
+            <option value={form.platform}>{form.platform}</option>
+          )}
+          {PLATFORMS.map((p) => (
+            <option key={p} value={p}>{p}</option>
+          ))}
+        </select>
+      </ModalField>
+      <ModalField label="Backend">
+        <select className={inputClass} value={form.backend} onChange={set("backend")}>
+          <option value="">Select a backend…</option>
+          {BACKENDS.map((b) => (
+            <option key={b} value={b}>{b}</option>
+          ))}
+        </select>
+      </ModalField>
+      <ModalField label="Deployment">
+        <select className={inputClass} value={form.deployment} onChange={set("deployment")}>
+          <option value="">Select a deployment…</option>
+          {DEPLOYMENTS.map((d) => (
+            <option key={d} value={d}>{d}</option>
+          ))}
         </select>
       </ModalField>
       <ModalField label="Workspace name">
